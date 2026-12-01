@@ -1,110 +1,71 @@
-// Private fleet dashboard at /admin. Privy handles sign-in; the API decides who is
-// an admin, so nothing sensitive ships in this bundle.
-import { useEffect, useMemo, useRef, useState } from "react";
+// Private fleet dashboard at /admin, built from Panelo UI blocks (MIT,
+// https://github.com/raycanvas-ai/paneloui). Privy handles sign-in; the API decides who
+// is an admin, so nothing sensitive ships in this bundle.
+import { useEffect, useMemo, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { PrivyProvider, usePrivy } from "@privy-io/react-auth";
+import { Panel, Delta, Bar } from "@/components/panelo-ui/blocks/stats/one/parts";
+import { AreaChart } from "@/components/panelo-ui/blocks/stats/one/chart";
+import { cn } from "@/components/panelo-ui/lib/utils";
 
 const APP_ID = PRIVY_APP_ID;
-const calm = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+const fmt = (n) => Math.round(n || 0).toLocaleString("en-US");
+const tone = (n) => (n == null ? "text-muted-foreground" : n >= 85 ? "text-tone-green-fg" : n >= 60 ? "text-tone-orange-fg" : "text-destructive");
 
 const COLS = [
-  ["host", "Site", "l"],
+  ["host", "Site"],
   ["engaged", "Engaged"],
-  ["search", "From search"],
-  ["visitors", "All visitors"],
-  ["pageviews", "Views"],
-  ["visitors7d", "Last 7d"],
+  ["search", "Search"],
+  ["visitors", "All"],
+  ["visitors7d", "7d"],
   ["score", "Lightmark"],
-  ["seo", "SEO"],
-  ["conversion", "Conversion"],
-  ["cta", "Call to action", "l"],
-  ["source", "Top source", "l"],
-  ["page", "Top page", "l"]
+  ["cta", "Call to action"],
+  ["source", "Top source"]
 ];
 
-const tone = (n) => (n == null ? "mute" : n >= 85 ? "good" : n >= 60 ? "warn" : "bad");
-const num = (n) => (n == null ? "–" : n);
-const fmt = (n) => Math.round(n).toLocaleString("en-US");
-
-// Numbers roll up to their value instead of popping in.
-function Count({ to }) {
-  const [v, setV] = useState(calm ? to : 0);
-  const from = useRef(0);
-  useEffect(() => {
-    if (calm) { setV(to); return; }
-    const start = performance.now();
-    const a = from.current;
-    let raf;
-    const tick = (now) => {
-      const p = Math.min(1, (now - start) / 900);
-      const eased = 1 - Math.pow(1 - p, 4);
-      setV(a + (to - a) * eased);
-      if (p < 1) raf = requestAnimationFrame(tick);
-      else from.current = to;
-    };
-    raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
-  }, [to]);
-  return <>{fmt(v)}</>;
+function Label({ children, className }) {
+  return <p className={cn("text-[13px] font-medium text-muted-foreground", className)}>{children}</p>;
 }
 
-function Spark({ points, label }) {
-  if (points.length < 2) return null;
-  const w = 320, h = 72, max = Math.max(1, ...points);
-  const xy = points.map((p, i) => [(i / (points.length - 1)) * w, h - 4 - (p / max) * (h - 10)]);
-  const line = xy.map(([x, y], i) => `${i ? "L" : "M"}${x.toFixed(1)} ${y.toFixed(1)}`).join(" ");
+function Kpi({ label, value, delta, note, accent }) {
   return (
-    <svg className="spark" viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" role="img" aria-label={label}>
-      <path className="area" d={`${line} L${w} ${h} L0 ${h} Z`} />
-      <path className="line" d={line} pathLength="1" />
-    </svg>
+    <Panel className="flex flex-col gap-3 p-5">
+      <Label>{label}</Label>
+      <div className="flex items-end justify-between gap-3">
+        <p className={cn("text-[32px] leading-none font-semibold tracking-[-0.03em] tabular-nums", accent && "text-tone-blue-fg")}>{fmt(value)}</p>
+        {delta != null && <Delta value={delta} />}
+      </div>
+      <p className="text-[12.5px] text-muted-foreground">{note}</p>
+    </Panel>
   );
 }
 
-function Ring({ part, whole }) {
-  const r = 34, c = 2 * Math.PI * r, share = whole ? part / whole : 0;
+function Chip({ children, kind = "neutral" }) {
+  const k = {
+    neutral: "bg-foreground/[0.05] text-muted-foreground",
+    warn: "bg-tone-orange-bg text-tone-orange-fg border border-tone-orange-border",
+    bad: "bg-tone-violet-bg text-tone-violet-fg border border-tone-violet-border",
+    good: "bg-tone-green-bg text-tone-green-fg border border-tone-green-border"
+  }[kind];
+  return <span className={cn("inline-flex h-6 shrink-0 items-center rounded-full px-2 text-[11.5px] font-medium whitespace-nowrap", k)}>{children}</span>;
+}
+
+function Center({ children }) {
   return (
-    <svg className="ring" viewBox="0 0 84 84" aria-hidden="true">
-      <circle cx="42" cy="42" r={r} className="track" />
-      <circle cx="42" cy="42" r={r} className="fill" strokeDasharray={c} style={{ "--gap": c * (1 - share), "--full": c }} />
-    </svg>
+    <div className="mx-auto mt-[18vh] max-w-sm px-4">
+      <Panel className="flex flex-col items-center gap-4 p-8 text-center">{children}</Panel>
+    </div>
   );
 }
 
-function BarList({ items, max, dark }) {
-  const top = max || Math.max(1, ...items.map((i) => i.value));
-  return (
-    <ul className={"bars" + (dark ? " on-dark" : "")}>
-      {items.map((it, i) => (
-        <li key={it.name} style={{ "--i": i }}>
-          <span className="name">{it.name}</span>
-          <span className="val">{fmt(it.value)}</span>
-          <span className="rail"><span className={"bar " + (it.tone || "")} style={{ "--w": `${Math.max(2, (it.value / top) * 100)}%` }} /></span>
-        </li>
-      ))}
-      {!items.length && <li className="mute">Nothing yet.</li>}
-    </ul>
-  );
-}
-
-function Card({ className = "", i = 0, label, children }) {
-  return (
-    <section className={"card " + className} style={{ "--i": i }}>
-      {label && <h2 className="label">{label}</h2>}
-      {children}
-    </section>
-  );
-}
-
-function Shell({ children }) {
-  return <div className="center card solo">{children}</div>;
-}
+const btn = "inline-flex h-9 items-center justify-center rounded-lg border border-border bg-card px-4 text-sm font-medium transition hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring outline-none";
 
 function Dashboard() {
   const { ready, authenticated, login, logout, getAccessToken, user } = usePrivy();
   const [days, setDays] = useState(30);
   const [state, setState] = useState({ status: "idle" });
   const [sort, setSort] = useState(["engaged", -1]);
+  const [showAll, setShowAll] = useState(false);
 
   useEffect(() => {
     if (!ready || !authenticated) return;
@@ -123,172 +84,208 @@ function Dashboard() {
     return () => { live = false; };
   }, [ready, authenticated, days]);
 
-  const sites = useMemo(() => (state.status === "ok" ? state.data.sites.map((s) => ({
-    ...s,
-    source: s.sources[0] ? `${s.sources[0].name} (${s.sources[0].visitors})` : "",
-    page: s.pages[0] ? `${s.pages[0].name} (${s.pages[0].visitors})` : ""
-  })) : []), [state]);
-
+  const d = state.status === "ok" ? state.data : null;
+  // Only sites that are live today. PostHog still remembers archived ones.
+  const sites = useMemo(() => {
+    if (!d) return [];
+    const live = d.coverage?.live ? new Set(d.coverage.live) : null;
+    return d.sites
+      .filter((s) => !live || live.has(s.host))
+      .map((s) => ({ ...s, source: s.sources[0]?.name || "" }));
+  }, [d]);
   const rows = useMemo(() => {
     const [key, dir] = sort;
     return [...sites].sort((a, b) => {
       const x = a[key] ?? (typeof b[key] === "string" ? "" : -1);
       const y = b[key] ?? (typeof a[key] === "string" ? "" : -1);
-      return (typeof x === "string" ? x.localeCompare(y) : x - y) * dir || b.visitors - a.visitors;
+      return (typeof x === "string" ? x.localeCompare(y) : x - y) * dir || b.engaged - a.engaged || b.visitors - a.visitors;
     });
   }, [sites, sort]);
 
-  if (!ready) return <p className="mute center">Loading…</p>;
+  if (!ready) return <p className="mt-[18vh] text-center text-sm text-muted-foreground">Loading…</p>;
   if (!authenticated) {
     return (
-      <Shell>
-        <h1>Fleet admin</h1>
-        <p className="mute">Private. Sign in to continue.</p>
-        <button className="primary" onClick={login}>Sign in</button>
-      </Shell>
+      <Center>
+        <h1 className="text-xl font-semibold">Fleet admin</h1>
+        <p className="text-sm text-muted-foreground">Private. Sign in to continue.</p>
+        <button className={cn(btn, "bg-primary text-primary-foreground hover:bg-primary/90")} onClick={login}>Sign in</button>
+      </Center>
     );
   }
   if (state.status === "error") {
     return (
-      <Shell>
-        <h1>{state.code === 403 ? "Not an admin" : "Could not load"}</h1>
+      <Center>
+        <h1 className="text-xl font-semibold">{state.code === 403 ? "Not an admin" : "Could not load"}</h1>
         {state.code === 403 ? (
-          <p>This account is not on the admin list. Its id is <code>{state.body.did || user?.id}</code></p>
+          <p className="text-sm">This account is not on the admin list. Its id is <code className="rounded bg-muted px-1.5 py-0.5 break-all">{state.body.did || user?.id}</code></p>
         ) : (
-          <p className="mute">{state.body.error || "Network error."}</p>
+          <p className="text-sm text-muted-foreground">{state.body.error || "Network error."}</p>
         )}
-        <button onClick={logout}>Sign out</button>
-      </Shell>
+        <button className={btn} onClick={logout}>Sign out</button>
+      </Center>
     );
   }
-  if (state.status !== "ok") return <p className="mute center">Loading traffic…</p>;
+  if (!d) return <p className="mt-[18vh] text-center text-sm text-muted-foreground">Loading traffic…</p>;
 
-  const d = state.data;
   const sum = (k) => sites.reduce((t, r) => t + (r[k] || 0), 0);
   const engaged = sum("engaged"), search = sum("search"), all = sum("visitors");
-  const withTraffic = sites.filter((r) => r.visitors > 0).length;
-  const by = (k, n) => [...sites].filter((r) => r[k] > 0).sort((a, b) => b[k] - a[k]).slice(0, n);
+  // Week over week from the daily series, when the range is long enough to compare.
+  const series = d.daily.map((x) => x.visitors);
+  const wk = (a, b) => series.slice(a, b).reduce((t, v) => t + v, 0);
+  const n = series.length;
+  const wow = n >= 15 ? (() => { const cur = wk(n - 8, n - 1), prev = wk(n - 15, n - 8); return prev ? ((cur - prev) / prev) * 100 : null; })() : null;
+  const chart = d.daily.map((x) => ({ date: new Date(x.date + "T00:00:00"), value: x.visitors }));
+  const top = [...sites].filter((s) => s.engaged > 0).sort((a, b) => b.engaged - a.engaged).slice(0, 8);
+  const topMax = top[0]?.engaged || 1;
+  const cov = d.coverage;
+  const missing = cov?.missing || [];
+  const reporting = cov ? cov.counts.reporting || 0 : null;
   const sources = Object.entries(sites.flatMap((s) => s.sources).reduce((m, s) => ({ ...m, [s.name]: (m[s.name] || 0) + s.visitors }), {}))
-    .sort((a, b) => b[1] - a[1]).slice(0, 6).map(([name, value]) => ({ name, value }));
-  // Sites real people reach that are not ready to receive them. Sites with no score are
-  // archived or unknown, so they are left out.
-  const attention = by("engaged", 40).map((s) => {
-    const why = !s.cta && s.score != null ? "no call to action" : s.conversion != null && s.conversion < 60 ? `conversion ${s.conversion}`
-      : s.seo != null && s.seo < 70 ? `SEO ${s.seo}` : null;
-    return why && { ...s, why };
-  }).filter(Boolean).slice(0, 5);
-  const share = all ? Math.round((engaged / all) * 100) : 0;
+    .sort((a, b) => b[1] - a[1]).slice(0, 6);
+  const srcMax = sources[0]?.[1] || 1;
+  const visible = showAll ? rows : rows.filter((r) => r.visitors > 0);
 
   return (
-    <div className={"tray" + (state.refreshing ? " refreshing" : "")} key={d.generatedAt}>
-      <header className="top">
+    <div className={cn("mx-auto flex max-w-[1240px] flex-col gap-4 px-4 py-6 transition-opacity", state.refreshing && "opacity-60")}>
+      <header className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1>Fleet admin</h1>
-          <span className="mute"><i className="pulse" />Live from PostHog · {new Date(d.generatedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span>
+          <h1 className="text-[22px] font-semibold tracking-[-0.02em]">Fleet demand</h1>
+          <p className="flex items-center gap-2 text-[12.5px] text-muted-foreground">
+            <span className="size-2 rounded-full bg-tone-green-solid" />
+            Live from PostHog · {new Date(d.generatedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+          </p>
         </div>
-        <div className="seg" role="group" aria-label="Date range">
-          {[7, 30, 90].map((n) => (
-            <button key={n} className={n === days ? "on" : ""} aria-pressed={n === days} onClick={() => setDays(n)}>{n}d</button>
-          ))}
-          <button className="out" onClick={logout}>Sign out</button>
+        <div className="flex items-center gap-2">
+          <div role="group" aria-label="Date range" className="flex rounded-lg border border-border bg-card p-0.5">
+            {[7, 30, 90].map((v) => (
+              <button key={v} aria-pressed={v === days} onClick={() => setDays(v)}
+                className={cn("h-8 rounded-md px-3 text-sm font-medium tabular-nums transition", v === days ? "bg-foreground text-background" : "text-muted-foreground hover:text-foreground")}>
+                {v}d
+              </button>
+            ))}
+          </div>
+          <button className={btn} onClick={logout}>Sign out</button>
         </div>
       </header>
 
-      <div className="bento">
-        <Card className="dark hero" i={0} label="Engaged visitors">
-          <p className="big"><Count to={engaged} /></p>
-          <p className="sub">people who read two or more pages or came from another site, last {d.days} days</p>
-          <Spark points={d.daily.map((x) => x.visitors)} label="Daily visitors across all sites" />
-          <p className="foot"><span>Daily visitors, all sites</span><span>{d.daily.length ? d.daily[d.daily.length - 1].date.slice(5) : ""}</span></p>
-        </Card>
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <Kpi label="Engaged visitors" value={engaged} delta={wow} accent note={`Read 2+ pages or came from another site, last ${d.days} days${wow != null ? ". Badge: all visitors, this week vs last" : ""}`} />
+        <Kpi label="From search" value={search} note="Arrived from Google, Bing, DuckDuckGo and similar" />
+        <Kpi label="All visitors" value={all} note={`${all ? Math.round((engaged / all) * 100) : 0}% look like real people; the rest are mostly bots`} />
+        <Kpi label="Sites reporting" value={reporting ?? sites.filter((s) => s.visitors > 0).length}
+          note={cov ? `of ${cov.domains} live domains. ${missing.length} send nothing to PostHog` : "Sites with any visitor in this range"} />
+      </div>
 
-        <Card className="tint search" i={1} label="From search">
-          <p className="big"><Count to={search} /></p>
-          <p className="sub">arrived from Google, Bing, DuckDuckGo and similar</p>
-          <BarList items={by("search", 4).map((s) => ({ name: s.host, value: s.search, tone: "accent" }))} />
-        </Card>
-
-        <Card className="ringcard" i={2} label="Sites with traffic">
-          <div className="ringwrap">
-            <Ring part={withTraffic} whole={sites.length} />
-            <p className="big small"><Count to={withTraffic} /><span className="of"> / {sites.length}</span></p>
-          </div>
-          <p className="sub">{sites.length - withTraffic} sites sent nothing in this window</p>
-        </Card>
-
-        <Card className="topsites" i={3} label="Most engaged sites">
-          <BarList items={by("engaged", 7).map((s) => ({ name: s.host, value: s.engaged }))} />
-        </Card>
-
-        <Card className="sources" i={4} label="Where they come from">
-          <BarList items={sources} />
-        </Card>
-
-        <Card className="noise" i={5} label="All visitors">
-          <p className="big small"><Count to={all} /></p>
-          <div className="split" aria-hidden="true"><span style={{ "--w": `${share}%` }} /></div>
-          <p className="sub"><b>{share}%</b> look like real people. The rest hit one page from nowhere and left, mostly bots.</p>
-        </Card>
-
-        <Card className="dark attention" i={6} label="Getting visitors, not ready for them">
-          <ul className="flags">
-            {attention.map((s, i) => (
-              <li key={s.host} style={{ "--i": i }}>
-                <a href={`https://${s.host}`} target="_blank" rel="noreferrer">{s.host}</a>
-                <span className="chip">{s.why}</span>
-                <span className="val">{s.engaged}</span>
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+        <Panel className="flex flex-col gap-2 p-5 lg:col-span-2">
+          <Label>Visitors per day, all sites</Label>
+          {chart.length > 1 ? <AreaChart data={chart} label="Visitors" height={240} format={fmt} /> : <p className="text-sm text-muted-foreground">Not enough days yet.</p>}
+        </Panel>
+        <Panel className="flex flex-col gap-4 p-5">
+          <Label>Where demand is</Label>
+          <ul className="flex flex-col gap-3">
+            {top.map((s) => (
+              <li key={s.host} className="flex flex-col gap-1.5">
+                <div className="flex items-baseline justify-between gap-3 text-sm">
+                  <a href={`https://${s.host}`} target="_blank" rel="noreferrer" className="truncate hover:underline">{s.host}</a>
+                  <span className="shrink-0 tabular-nums"><b className="font-semibold">{s.engaged}</b><span className="text-muted-foreground"> · {s.search} search</span></span>
+                </div>
+                <Bar value={(s.engaged / topMax) * 100} />
               </li>
             ))}
-            {!attention.length && <li className="mute">Every site with visitors has a call to action and passing scores.</li>}
           </ul>
-        </Card>
-
-        <Card className="scores" i={7} label="Lightmark score, busiest sites">
-          <BarList max={100} items={by("engaged", 7).filter((s) => s.score != null).map((s) => ({ name: s.host, value: s.score, tone: tone(s.score) }))} />
-          <p className="sub">Snapshot from {d.scoresAt || "an earlier scan"}, not live.</p>
-        </Card>
-
-        <Card className="tablecard" i={8} label="Every site">
-          <div className="wrap">
-            <table>
-              <thead>
-                <tr>
-                  {COLS.map(([key, label, cls]) => (
-                    <th key={key} className={cls} onClick={() => setSort(([k, dir]) => [key, k === key ? -dir : key === "host" ? 1 : -1])}>
-                      {label}{sort[0] === key ? (sort[1] < 0 ? " ↓" : " ↑") : ""}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((r) => (
-                  <tr key={r.host}>
-                    <td><a href={`https://${r.host}`} target="_blank" rel="noreferrer">{r.host}</a></td>
-                    <td><b>{r.engaged}</b></td>
-                    <td>{r.search}</td>
-                    <td className="mute">{r.visitors}</td>
-                    <td className="mute">{r.pageviews}</td>
-                    <td>{r.visitors7d}</td>
-                    <td className={tone(r.score)}>{num(r.score)}</td>
-                    <td className={tone(r.seo)}>{num(r.seo)}</td>
-                    <td className={tone(r.conversion)}>{num(r.conversion)}</td>
-                    <td className={"l " + (r.cta ? "" : "mute")}>{r.cta || (r.score == null ? "–" : "none found")}</td>
-                    <td className="l">{r.source}</td>
-                    <td className="l">{r.page}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </Card>
+        </Panel>
       </div>
+
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+        <Panel className="flex flex-col gap-4 p-5">
+          <Label>Where they come from</Label>
+          <ul className="flex flex-col gap-3">
+            {sources.map(([name, v]) => (
+              <li key={name} className="flex flex-col gap-1.5">
+                <div className="flex justify-between gap-3 text-sm"><span className="truncate">{name}</span><span className="font-semibold tabular-nums">{v}</span></div>
+                <Bar value={(v / srcMax) * 100} />
+              </li>
+            ))}
+            {!sources.length && <li className="text-sm text-muted-foreground">No referrers in this range.</li>}
+          </ul>
+        </Panel>
+
+        <Panel className="flex flex-col gap-3 p-5 lg:col-span-2">
+          <div className="flex items-baseline justify-between gap-3">
+            <Label>Not feeding the dashboard</Label>
+            {cov && <span className="text-[12px] text-muted-foreground">checked {cov.at}</span>}
+          </div>
+          {cov ? (
+            <>
+              <p className="text-sm">
+                <b className="font-semibold">{missing.length}</b> of {cov.domains} live domains send nothing to PostHog, so their demand is invisible here.
+                {cov.appsWithoutData ? <span className="text-muted-foreground"> Plus {cov.appsWithoutData} vercel.app-only apps with no data.</span> : null}
+              </p>
+              <div className="flex flex-wrap gap-1.5">
+                {missing.map((m) => (
+                  <a key={m.name} href={`https://${m.name}`} target="_blank" rel="noreferrer" title={m.state + (m.git ? "" : ", no GitHub repo")}>
+                    <Chip kind={m.state === "no snippet" ? "bad" : "warn"}>{m.name}{m.git ? "" : " ·"}</Chip>
+                  </a>
+                ))}
+              </div>
+              <p className="text-[12px] text-muted-foreground">
+                <span className="text-tone-violet-fg">Violet</span>: no PostHog snippet on the page. <span className="text-tone-orange-fg">Orange</span>: snippet present but no pageviews in 30 days. A trailing dot means no GitHub repo.
+              </p>
+            </>
+          ) : (
+            <p className="text-sm text-muted-foreground">No tracking audit loaded. Run tools/analytics/tracking-audit.mjs.</p>
+          )}
+        </Panel>
+      </div>
+
+      <Panel className="flex flex-col gap-3 p-5">
+        <div className="flex items-center justify-between gap-3">
+          <Label>Every live site, by demand</Label>
+          <button className="text-[12.5px] text-muted-foreground hover:text-foreground" onClick={() => setShowAll((v) => !v)}>
+            {showAll ? "Hide sites with no visitors" : `Show all ${rows.length}`}
+          </button>
+        </div>
+        <div className="-mx-5 overflow-x-auto">
+          <table className="w-full min-w-[860px] text-sm">
+            <thead>
+              <tr className="border-b border-border text-left text-[12px] text-muted-foreground">
+                {COLS.map(([key, label], i) => (
+                  <th key={key} className={cn("px-5 py-2 font-medium select-none", i > 0 && i < 6 && "text-right")}>
+                    <button className="hover:text-foreground" onClick={() => setSort(([k, dir]) => [key, k === key ? -dir : key === "host" || key === "cta" || key === "source" ? 1 : -1])}>
+                      {label}{sort[0] === key ? (sort[1] < 0 ? " ↓" : " ↑") : ""}
+                    </button>
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {visible.map((r) => (
+                <tr key={r.host} className="border-b border-border/60 last:border-0 hover:bg-muted/50">
+                  <td className="px-5 py-2.5"><a href={`https://${r.host}`} target="_blank" rel="noreferrer" className="hover:underline">{r.host}</a></td>
+                  <td className="px-5 py-2.5 text-right font-semibold tabular-nums">{r.engaged}</td>
+                  <td className="px-5 py-2.5 text-right tabular-nums">{r.search}</td>
+                  <td className="px-5 py-2.5 text-right text-muted-foreground tabular-nums">{r.visitors}</td>
+                  <td className="px-5 py-2.5 text-right tabular-nums">{r.visitors7d}</td>
+                  <td className={cn("px-5 py-2.5 text-right tabular-nums", tone(r.score))}>{r.score ?? "–"}</td>
+                  <td className="px-5 py-2.5">{r.cta ? <span>{r.cta}</span> : r.score != null ? <Chip kind="warn">none found</Chip> : <span className="text-muted-foreground">–</span>}</td>
+                  <td className="px-5 py-2.5 text-muted-foreground">{r.source}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <p className="text-[12px] text-muted-foreground">
+          Engaged: viewed two or more pages or arrived from another site, a rough filter for real people. Lightmark scores are a snapshot from {d.scoresAt || "an earlier scan"}.
+        </p>
+      </Panel>
     </div>
   );
 }
 
 const root = createRoot(document.getElementById("root"));
 if (!APP_ID) {
-  root.render(<p className="mute center">Admin sign-in is not configured yet.</p>);
+  root.render(<p className="mt-[18vh] text-center text-sm text-muted-foreground">Admin sign-in is not configured yet.</p>);
 } else {
   root.render(
     <PrivyProvider appId={APP_ID} config={{ loginMethods: ["google", "email"], appearance: { showWalletLoginFirst: false } }}>

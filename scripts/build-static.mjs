@@ -1,5 +1,7 @@
 import { copyFile, mkdir, rm } from "node:fs/promises";
 import { build } from "esbuild";
+import { execFileSync } from "node:child_process";
+import path from "node:path";
 
 await import("./verify-site.mjs");
 
@@ -49,9 +51,13 @@ await build({
   outfile: "public/admin.js",
   define: { PRIVY_APP_ID: JSON.stringify(privyAppId), "process.env.NODE_ENV": JSON.stringify("production"), global: "globalThis" },
   // Privy imports optional Solana packages for wallet funding. Login never reaches them.
-  alias: Object.fromEntries(optionalWalletPackages.map((name) => [name, "./scripts/empty-module.cjs"])),
+  alias: { ...Object.fromEntries(optionalWalletPackages.map((name) => [name, "./scripts/empty-module.cjs"])), "@": path.resolve(".") },
+  resolveExtensions: [".tsx", ".ts", ".jsx", ".js", ".mjs"],
   logLevel: "error"
 });
+// Tailwind v4 compiles the admin page styles (Panelo UI is written in Tailwind classes).
+execFileSync(process.execPath, ["node_modules/@tailwindcss/cli/dist/index.mjs", "-i", "styles/admin.css", "-o", "public/admin.css", "--minify"], { stdio: "inherit" });
+
 console.log(privyAppId ? "Admin dashboard bundle configured." : "Admin sign-in disabled: PRIVY_APP_ID is not configured.");
 
 console.log(publicToken ? 'PostHog bundle configured; verify project cookieless mode before deploying.' : 'PostHog disabled: POSTHOG_PUBLIC_TOKEN is not configured.');

@@ -6,7 +6,8 @@
 //   ADMIN_PRIVY_DIDS        comma-separated Privy user ids allowed in (did:privy:...)
 //   POSTHOG_API_KEY         PostHog personal key with query read scope
 //   POSTHOG_PROJECT_ID      optional, defaults to the shared fleet project
-//   FLEET_SCORES_JSON       optional {at, sites:{host:{score,seo,ai,conversion,cta}}}
+//   FLEET_SCORES_JSON       optional {at, sites:{host:{score,seo,ai,conversion,cta}},
+//                           coverage:{at, counts, missing:[{name,domain,state,git}]}}
 //   PRIVY_VERIFICATION_KEY  optional PEM public key; without it the app's JWKS is used
 // Per-site scores (Lightmark, call to action) arrive as JSON in FLEET_SCORES_JSON so the
 // fleet inventory never sits in this public repo.
@@ -103,6 +104,7 @@ module.exports = async function handler(req, res) {
         tracked: false, sources: [], pages: [], ...s });
     }
     res.status(200).json({ days, generatedAt: new Date().toISOString(), scoresAt: scores.at,
+      coverage: scores.coverage || null,
       daily: daily.map(([date, visitors, search]) => ({ date, visitors, search })), sites: out });
   } catch {
     res.status(502).json({ error: "could not load analytics" });
