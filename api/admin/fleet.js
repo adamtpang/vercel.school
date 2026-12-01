@@ -89,6 +89,8 @@ module.exports = async function handler(req, res) {
              WHERE ${where} AND NOT match(${HOST}, 'localhost|127[.]0[.]0[.]1|vercel[.]app$')
              GROUP BY d ORDER BY d LIMIT 100`)
     ]);
+    // Commit activity per domain ({days30, commits30, lastCommit}), from FLEET_SCORES_JSON.work.
+    const work = scores.work?.sites || {};
     const top = (rows, host, n) => rows.filter((r) => r[0] === host).slice(0, n).map((r) => ({ name: r[1], visitors: r[2] }));
     const seen = new Set();
     const out = [];
@@ -96,15 +98,16 @@ module.exports = async function handler(req, res) {
       if (skip(host)) continue;
       seen.add(host);
       out.push({ host, visitors, engaged, search, pageviews, visitors7d, last, tracked: true,
-        sources: top(refs, host, 3), pages: top(pages, host, 3), ...(scores.sites[host] || {}) });
+        sources: top(refs, host, 3), pages: top(pages, host, 3), ...(scores.sites[host] || {}), ...(work[host] || {}) });
     }
-    // Sites we know about that sent nothing in the window.
-    for (const [host, s] of Object.entries(scores.sites)) {
+    // Live sites that sent nothing in the window still get a row, so their work shows.
+    const known = new Set([...Object.keys(scores.sites), ...(scores.coverage?.live || [])]);
+    for (const host of known) {
       if (!seen.has(host)) out.push({ host, visitors: 0, engaged: 0, search: 0, pageviews: 0, visitors7d: 0, last: null,
-        tracked: false, sources: [], pages: [], ...s });
+        tracked: false, sources: [], pages: [], ...(scores.sites[host] || {}), ...(work[host] || {}) });
     }
     res.status(200).json({ days, generatedAt: new Date().toISOString(), scoresAt: scores.at,
-      coverage: scores.coverage || null,
+      coverage: scores.coverage || null, workAt: scores.work?.at || null,
       daily: daily.map(([date, visitors, search]) => ({ date, visitors, search })), sites: out });
   } catch {
     res.status(502).json({ error: "could not load analytics" });

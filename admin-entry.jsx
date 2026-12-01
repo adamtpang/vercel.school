@@ -14,6 +14,7 @@ const tone = (n) => (n == null ? "text-muted-foreground" : n >= 85 ? "text-tone-
 
 const COLS = [
   ["host", "Site"],
+  ["days30", "Days worked"],
   ["engaged", "Engaged"],
   ["search", "Search"],
   ["visitors", "All"],
@@ -65,7 +66,8 @@ function Dashboard() {
   const [days, setDays] = useState(30);
   const [state, setState] = useState({ status: "idle" });
   const [sort, setSort] = useState(["engaged", -1]);
-  const [showAll, setShowAll] = useState(false);
+  // "work": projects with 5+ commit days in 30, the default focus. "all": every live site.
+  const [scope, setScope] = useState("work");
 
   useEffect(() => {
     if (!ready || !authenticated) return;
@@ -143,7 +145,12 @@ function Dashboard() {
   const sources = Object.entries(sites.flatMap((s) => s.sources).reduce((m, s) => ({ ...m, [s.name]: (m[s.name] || 0) + s.visitors }), {}))
     .sort((a, b) => b[1] - a[1]).slice(0, 6);
   const srcMax = sources[0]?.[1] || 1;
-  const visible = showAll ? rows : rows.filter((r) => r.visitors > 0);
+  const WORKED = 5;
+  const worked = rows.filter((r) => (r.days30 || 0) >= WORKED);
+  const visible = scope === "work" ? worked : rows;
+  // Heavily worked projects, with what that effort is getting back.
+  const effort = [...sites].filter((s) => (s.days30 || 0) >= 8).sort((a, b) => b.days30 - a.days30);
+  const effortMax = effort[0]?.days30 || 1;
 
   return (
     <div className={cn("mx-auto flex max-w-[1240px] flex-col gap-4 px-4 py-6 transition-opacity", state.refreshing && "opacity-60")}>
@@ -198,6 +205,28 @@ function Dashboard() {
       </div>
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+        <Panel className="flex flex-col gap-4 p-5 lg:col-span-2">
+          <div className="flex items-baseline justify-between gap-3">
+            <Label>Effort vs demand</Label>
+            {d.workAt && <span className="text-[12px] text-muted-foreground">commits as of {d.workAt}</span>}
+          </div>
+          <ul className="flex flex-col gap-3">
+            {effort.map((s) => (
+              <li key={s.host} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1.5 text-sm">
+                <a href={`https://${s.host}`} target="_blank" rel="noreferrer" className="truncate hover:underline">{s.host}</a>
+                <span className="flex items-center gap-2 tabular-nums">
+                  <span className="text-muted-foreground">{s.days30} days worked</span>
+                  {!s.tracked && s.visitors === 0 ? <Chip kind="warn">no data yet</Chip>
+                    : s.engaged >= 10 ? <Chip kind="good">{s.engaged} engaged</Chip>
+                    : <Chip>{s.engaged} engaged</Chip>}
+                </span>
+                <Bar value={(s.days30 / effortMax) * 100} className="col-span-2" />
+              </li>
+            ))}
+            {!effort.length && <li className="text-sm text-muted-foreground">No commit data loaded.</li>}
+          </ul>
+          <p className="text-[12px] text-muted-foreground">Projects with 8+ days of commits in the last 30. Green means the work is getting found. Fleet-wide sweeps (Dependabot, analytics, agent handoffs) are not counted.</p>
+        </Panel>
         <Panel className="flex flex-col gap-4 p-5">
           <Label>Where they come from</Label>
           <ul className="flex flex-col gap-3">
@@ -211,7 +240,10 @@ function Dashboard() {
           </ul>
         </Panel>
 
-        <Panel className="flex flex-col gap-3 p-5 lg:col-span-2">
+      </div>
+
+      <div className="grid grid-cols-1 gap-4">
+        <Panel className="flex flex-col gap-3 p-5">
           <div className="flex items-baseline justify-between gap-3">
             <Label>Not feeding the dashboard</Label>
             {cov && <span className="text-[12px] text-muted-foreground">checked {cov.at}</span>}
@@ -241,17 +273,20 @@ function Dashboard() {
 
       <Panel className="flex flex-col gap-3 p-5">
         <div className="flex items-center justify-between gap-3">
-          <Label>Every live site, by demand</Label>
-          <button className="text-[12.5px] text-muted-foreground hover:text-foreground" onClick={() => setShowAll((v) => !v)}>
-            {showAll ? "Hide sites with no visitors" : `Show all ${rows.length}`}
-          </button>
+          <Label>{scope === "work" ? "Projects you are working on" : "Every live site"}, by demand</Label>
+          <div role="group" aria-label="Which sites" className="flex rounded-lg border border-border p-0.5 text-[12.5px]">
+            {[["work", `Worked on (${worked.length})`], ["all", `All live (${rows.length})`]].map(([v, l]) => (
+              <button key={v} aria-pressed={scope === v} onClick={() => setScope(v)}
+                className={cn("h-7 rounded-md px-2.5 font-medium transition", scope === v ? "bg-foreground text-background" : "text-muted-foreground hover:text-foreground")}>{l}</button>
+            ))}
+          </div>
         </div>
         <div className="-mx-5 overflow-x-auto">
           <table className="w-full min-w-[860px] text-sm">
             <thead>
               <tr className="border-b border-border text-left text-[12px] text-muted-foreground">
                 {COLS.map(([key, label], i) => (
-                  <th key={key} className={cn("px-5 py-2 font-medium select-none", i > 0 && i < 6 && "text-right")}>
+                  <th key={key} className={cn("px-5 py-2 font-medium select-none", i > 0 && i < 7 && "text-right")}>
                     <button className="hover:text-foreground" onClick={() => setSort(([k, dir]) => [key, k === key ? -dir : key === "host" || key === "cta" || key === "source" ? 1 : -1])}>
                       {label}{sort[0] === key ? (sort[1] < 0 ? " ↓" : " ↑") : ""}
                     </button>
@@ -263,6 +298,7 @@ function Dashboard() {
               {visible.map((r) => (
                 <tr key={r.host} className="border-b border-border/60 last:border-0 hover:bg-muted/50">
                   <td className="px-5 py-2.5"><a href={`https://${r.host}`} target="_blank" rel="noreferrer" className="hover:underline">{r.host}</a></td>
+                  <td className="px-5 py-2.5 text-right tabular-nums">{r.days30 ?? <span className="text-muted-foreground">–</span>}</td>
                   <td className="px-5 py-2.5 text-right font-semibold tabular-nums">{r.engaged}</td>
                   <td className="px-5 py-2.5 text-right tabular-nums">{r.search}</td>
                   <td className="px-5 py-2.5 text-right text-muted-foreground tabular-nums">{r.visitors}</td>
@@ -276,7 +312,7 @@ function Dashboard() {
           </table>
         </div>
         <p className="text-[12px] text-muted-foreground">
-          Engaged: viewed two or more pages or arrived from another site, a rough filter for real people. Lightmark scores are a snapshot from {d.scoresAt || "an earlier scan"}.
+          Worked on: 5+ days with commits in the last 30. Engaged: viewed two or more pages or arrived from another site, a rough filter for real people. Lightmark scores are a snapshot from {d.scoresAt || "an earlier scan"}.
         </p>
       </Panel>
     </div>
